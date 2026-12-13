@@ -75,6 +75,7 @@ jobs:
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
         with:
           anthropic_api_key: sk-ant-test
+          github_token: ${{ github.token }}
           allow_fork_prs: "true"
           restrict_untrusted_prs: "true"
           trigger_phrase: "@claude"
