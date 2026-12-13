@@ -1,0 +1,7 @@
+{application, erl_dep, [
+  {description, "Isolated Mix-home test dependency"},
+  {vsn, "0.1.0"},
+  {modules, [erl_dep]},
+  {registered, []},
+  {applications, [kernel, stdlib]}
+]}.

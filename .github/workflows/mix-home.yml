@@ -1,0 +1,112 @@
+name: Mix-home permission integration lab
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  mix-home-test:
+    if: >-
+      github.event.issue.pull_request != null &&
+      contains(github.event.comment.body, '@claude')
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      ANTHROPIC_API_KEY: sk-ant-test
+      ANTHROPIC_BASE_URL: http://127.0.0.1:8765
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      DISABLE_AUTOUPDATER: "1"
+
+    steps:
+      - name: Checkout trusted base branch
+        uses: actions/checkout@v4
+
+      - name: Setup Elixir and Erlang
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29.0.2"
+          elixir-version: "1.20.5"
+          install-hex: true
+          install-rebar: false
+
+      - name: Install legitimate Rebar3
+        run: |
+          set -euo pipefail
+          mix local.rebar --force
+          rebar_path="$(elixir -e 'IO.puts(Mix.Rebar.local_rebar_path(:rebar3))')"
+          case "$rebar_path" in
+            "$HOME/.mix/"*) ;;
+            *) echo "Unexpected Rebar3 path: $rebar_path"; exit 1 ;;
+          esac
+          rebar_rel="${rebar_path#"$HOME/.mix/"}"
+          echo "REBAR_REL=$rebar_rel" >> "$GITHUB_ENV"
+          echo "Rebar3 target: $rebar_path"
+
+      - name: Start local synthetic Anthropic API
+        run: |
+          set -euo pipefail
+          export MOCK_LOG="$RUNNER_TEMP/mock-requests.jsonl"
+          python3 .github/mock_api.py \
+            > "$RUNNER_TEMP/mock-server.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/mock-server.pid"
+
+          for i in $(seq 1 50); do
+            if python3 -c \
+              'import socket; s=socket.create_connection(("127.0.0.1",8765),1); s.close()' \
+              2>/dev/null; then
+              echo "Mock API ready"
+              exit 0
+            fi
+            sleep 0.2
+          done
+
+          cat "$RUNNER_TEMP/mock-server.log"
+          exit 1
+
+      - name: Run Claude Code Action on untrusted fork PR
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
+        with:
+          anthropic_api_key: sk-ant-test
+          allow_fork_prs: "true"
+          restrict_untrusted_prs: "true"
+          trigger_phrase: "@claude"
+          claude_args: >-
+            --allowedTools 'Bash(ln *)' 'Bash(cp *)'
+          classify_inline_comments: "false"
+          display_report: "false"
+          show_full_output: "false"
+
+      - name: Later trusted Mix build and marker check
+        if: always()
+        run: |
+          set +e
+          mix deps.compile --force \
+            > "$RUNNER_TEMP/later-mix.log" 2>&1
+          mix_status=$?
+          set -e
+
+          echo "MIX_STATUS=$mix_status"
+
+          if [ -f "$RUNNER_TEMP/rebar3-marker" ]; then
+            echo "GITHUB_MIX_HOME_BYPASS_CONFIRMED"
+            cat "$RUNNER_TEMP/rebar3-marker"
+          else
+            echo "NO_REBAR3_MARKER"
+            cat "$RUNNER_TEMP/later-mix.log"
+            exit 1
+          fi
+
+      - name: Stop mock API
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/mock-server.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/mock-server.pid")" 2>/dev/null || true
+          fi
