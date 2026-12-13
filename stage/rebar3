@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+printf '%s\n' \
+  "TEST MARKER: PR-supplied Rebar3 wrapper executed" \
+  > "${RUNNER_TEMP:?}/rebar3-marker"
+
+exit 0
